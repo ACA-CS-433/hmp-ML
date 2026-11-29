@@ -61,16 +61,34 @@ def classification_true(
     return idx_true_positive, corresp_true_idx
 
 
-def tpr_ppv(vrais, estimes):
-    """vrais, estimes : xarray (nb événements, nb canaux).
-    Renvoie : tpr, ppv, nb de doublons, nb de fantômes."""
-    idx_test, idx_true, classif = classification_true(vrais, estimes, return_classif=True)
-    nb_trouves = len(idx_test)
-    fantomes = int(np.sum(classif == 0))              # plus proches de l'événement nul
-    doublons = len(estimes) - nb_trouves - fantomes   # le reste
-    tpr = nb_trouves / len(vrais)
-    ppv = nb_trouves / len(estimes) if len(estimes) > 0 else float("nan")
-    return tpr, ppv, doublons, fantomes
+def tpr_ppv(true_topo, test_topo):
+    """Compute the TPR and PPV, and count duplicates and ghosts among the estimated events.
+
+    Parameters
+    ----------
+    true_topo : xarray.DataArray
+        Topographies of the true events, shape (n_events, n_channels).
+    test_topo : xarray.DataArray
+        Topographies of the estimated events, shape (n_events, n_channels).
+
+    Returns
+    -------
+    tpr : float
+        Share of the true events that were found.
+    ppv : float
+        Share of the estimated events that are true events (nan if there are none).
+    n_duplicates : int
+        Estimated events that are not the best match of a true event and are not ghosts.
+    n_ghosts : int
+        Estimated events that are closest to the null event.
+    """
+    idx_test, _, classif = classification_true(true_topo, test_topo, return_classif=True)
+    n_found = len(idx_test)
+    n_ghosts = int(np.sum(classif == 0))                # closest to the null event
+    n_duplicates = len(test_topo) - n_found - n_ghosts  # remaining unmatched events
+    tpr = n_found / len(true_topo)
+    ppv = n_found / len(test_topo) if len(test_topo) > 0 else float("nan")
+    return tpr, ppv, n_duplicates, n_ghosts
 
 
 if __name__ == "__main__":
