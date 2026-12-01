@@ -39,3 +39,24 @@ def test_duplicate_and_ghost():
 def test_no_estimated_event():
     tpr, ppv, n_dup, n_ghost = tpr_ppv(topo(TRUE), topo(np.zeros((0, 10))))
     assert tpr == 0.0 and np.isnan(ppv)
+
+def test_ghosts_given_by_external_criterion():
+    # the flagged event is the ghost: same result as the default criterion
+    ghosts = [False, False, False, True]
+    assert tpr_ppv(topo(TRUE), topo(TRUE + [GHOST]), ghosts=ghosts) == (1.0, 0.75, 0, 1)
+
+
+def test_ghosts_flag_overrides_null_criterion():
+    # an external criterion can flag a duplicate as a ghost
+    ghosts = [False, False, False, True]
+    assert tpr_ppv(topo(TRUE), topo(TRUE + [DUPLICATE]), ghosts=ghosts) == (1.0, 0.75, 0, 1)
+
+
+def test_ghosts_all_false_keeps_duplicates():
+    ghosts = [False, False, False, False]
+    assert tpr_ppv(topo(TRUE), topo(TRUE + [DUPLICATE]), ghosts=ghosts) == (1.0, 0.75, 1, 0)
+
+
+def test_ghosts_wrong_length():
+    with pytest.raises(ValueError):
+        tpr_ppv(topo(TRUE), topo(TRUE + [GHOST]), ghosts=[False, True])

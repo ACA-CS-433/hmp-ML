@@ -61,7 +61,7 @@ def classification_true(
     return idx_true_positive, corresp_true_idx
 
 
-def tpr_ppv(true_topo, test_topo):
+def tpr_ppv(true_topo, test_topo, ghosts=None):
     """Compute the TPR and PPV, and count duplicates and ghosts among the estimated events.
 
     Parameters
@@ -70,6 +70,12 @@ def tpr_ppv(true_topo, test_topo):
         Topographies of the true events, shape (n_events, n_channels).
     test_topo : xarray.DataArray
         Topographies of the estimated events, shape (n_events, n_channels).
+    ghosts : array-like of bool, optional
+        One boolean per estimated event, True if the event is a ghost according to an
+        external criterion (e.g. the hallucination metric). Events flagged as ghosts are
+        excluded from the matching with the true events.
+        If None (default), ghosts are the estimated events closest to the null event,
+        which only makes sense on Gaussian simulations.
 
     Returns
     -------
@@ -78,24 +84,24 @@ def tpr_ppv(true_topo, test_topo):
     ppv : float
         Share of the estimated events that are true events (nan if there are none).
     n_duplicates : int
-        Estimated events that are not the best match of a true event and are not ghosts.
+        Estimated events that are neither found nor ghosts.
     n_ghosts : int
-        Estimated events that are closest to the null event.
+        Estimated events flagged as ghosts.
     """
-    idx_test, _, classif = classification_true(true_topo, test_topo, return_classif=True)
-    n_found = len(idx_test)
-    n_ghosts = int(np.sum(classif == 0))                # closest to the null event
-    n_duplicates = len(test_topo) - n_found - n_ghosts  # remaining unmatched events
+    n_test = len(test_topo)
+    if ghosts is None:
+        idx_test, _, classif = classification_true(true_topo, test_topo, return_classif=True)
+        n_found = len(idx_test)
+        n_ghosts = int(np.sum(classif == 0))  # closest to the null event
+    else:
+        ghosts = np.asarray(ghosts, dtype=bool)
+        if ghosts.shape != (n_test,):
+            raise ValueError(f"ghosts must have one value per estimated event ({n_test}), got shape {ghosts.shape}")
+        n_ghosts = int(ghosts.sum())
+        kept = test_topo[np.flatnonzero(~ghosts)]  # events that are not ghosts
+        idx_test, _ = classification_true(true_topo, kept)
+        n_found = len(idx_test)
+    n_duplicates = n_test - n_found - n_ghosts  # remaining unmatched events
     tpr = n_found / len(true_topo)
-    ppv = n_found / len(test_topo) if len(test_topo) > 0 else float("nan")
+    ppv = n_found / n_test if n_test > 0 else float("nan")
     return tpr, ppv, n_duplicates, n_ghosts
-
-
-if __name__ == "__main__":
-    vrais = [[3, 1, -2, 0, 4, -3, 2, -1, 0, 1],
-             ...]
-    estimes = [[3, 1, -2, 0, 4, -3, 2, -1, 0, 1],
-               ...]
-    vrais = xr.DataArray(np.array(vrais, float), dims=("event", "channel"))
-    estimes = xr.DataArray(np.array(estimes, float), dims=("event", "channel"))
-    print(tpr_ppv(vrais, estimes))
