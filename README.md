@@ -30,6 +30,11 @@ To get started with the code you can run the different tutorials in `docs/source
 - [Applying HMP to real data (tutorial 3)](docs/source/notebooks/3-Applying_HMP_to_real_data.ipynb)
 - [Load your own EEG data ](docs/source/notebooks/Data_loading.ipynb)
 
+# What was modified
+- Creation of `docs/source/notebooks/Metrics.ipynb`
+- Creation of a new folder `hmp/evaluation` that contains `__init__.py`, `metrics.py` that introduced the new hallucination metric and `visualisation.py`to visualize the metric.
+- Modification of `hmp/__init__.py`
+- Creation of tests of the metric in `tests/test_hallucination_metric.py`
 # Citation: 
 To cite the HMP method you can use the following paper: 
 ```
