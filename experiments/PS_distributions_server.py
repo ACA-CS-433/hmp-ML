@@ -191,7 +191,8 @@ def run(iteration, amplitude, mstep):
             results.true_trial_times.loc[j] = random_source_times
             results.gen_mags.loc[j] = true_magnitudes
             # Estimating an HMP model
-            model_test = hmp.models.CumulativeMethod(distribution=test_dist, time_mstep=mstep)            lkh, estimates = model_test.fit_transform(pdata, verbose=True)
+            model_test = hmp.models.CumulativeMethod(distribution=test_dist, time_mstep=mstep)
+            lkh, estimates = model_test.fit_transform(pdata, verbose=True)
             if model_test._fitted:
                 
                 test_topos = hmp.utils.event_channels(epoch_data, estimates, mean=True)

@@ -26,7 +26,6 @@ for f in files:
         null = r.ghost_null.values[j, :n].astype(bool)
         metric = r.ghost_metric.values[j, :n].astype(bool)
         rows.append(dict(
-            rows.append(dict(
             amplitude=r.attrs.get("amplitude"), mstep=r.attrs.get("mstep"), seed=r.attrs.get("seed"),
             gen=f"{r.gen_d.values[j]} {float(r.gen_shape.values[j]):g}",
             test=f"{r.test_d.values[j]} {float(r.test_shape.values[j]):g}",
