@@ -16,8 +16,8 @@ from itertools import combinations_with_replacement, permutations, product
 from hmp.distributions import Gamma, Weibull, Wald
 
 # Local files, to keep next to this script
-from tpr_ppv import tpr_ppv
-from hallucination_metric import event_update, update_summary, flag_hallucinations
+from tpr_ppv import tpr_ppv, classification_true as classification_with_null
+from hmp.evaluation.metrics import event_update, update_summary, flag_hallucinations
 
 n_iterations = 250
 
@@ -27,9 +27,10 @@ cpus = 15
 path = os.path.join('simulated/')#Where simulated data will go, create that folder if you don't have it where you're executing the code
 
 #Fixed simulation parameters
-frequency, amplitude = 10., 3e-7
-path_to_res = 'distribution_results_100trials/%s' %amplitude
-os.makedirs(path_to_res, exist_ok=True)
+frequency = 10.
+AMPLITUDES = [1e-8, 2e-8, 5e-8]  # source amplitude, values used by Adrien
+EPOCH_TMAX = 5.  # s, longer than the default (2 s) so long trials are not lost
+
 event_width = 50
 n_events = 3
 n_trials = 100#Number of trials to simulate
@@ -44,13 +45,17 @@ distributions = [['gamma',2],['gamma',3],['gamma',4],
              ['wald',.25],['wald',.5],['wald',1]]
 all_combinations = list(product(distributions,distributions))
 criteria = ['null_event', 'hallucination_metric'] #Definitions of a ghost event
+MSTEPS = ['mean', 'closed_form'] 
 scores = ['tpr', 'ppv', 'n_duplicates', 'n_ghosts'] #Same order as the output of tpr_ppv
+# Per estimated event (in time order), to compare the two ghost criteria event by event
+event_flags = ['ghost_null', 'ghost_metric', 'metric_diff_median', 'metric_diff_median_ref']
+MAX_EST_EVENTS = 25  # size of the per-event arrays; unused slots stay NaN
 
 def preprocessing_fn(data, montage, events, 
                    verbose, preprocessing_kwargs):
     return data, events
 
-def simulate(sources, random_means_list, true_combination, iteration):
+def simulate(sources, random_means_list, true_combination, iteration, amplitude):
     files = simulations.simulate(sources, n_trials, 1, '%s_%s_%s_%s_%s_%s'%(true_combination[0], true_combination[1],iteration, amplitude, n_trials, version), path=path, 
                     overwrite=False, sfreq=sfreq, seed=iteration)
 
@@ -65,11 +70,14 @@ def simulate(sources, random_means_list, true_combination, iteration):
     epoch_data, _ = hmp.io.read_mne_raw([files[0][0]], centering_id=centering_id, 
                 event_id=resp_id, events_provided=[events],
                 montage=montage, 
-                preprocessing_fn=preprocessing_fn)
+                preprocessing_fn=preprocessing_fn,
+                epoching_kwargs={'tmin': -.2, 'tmax': EPOCH_TMAX, 'baseline': (None, 0)})
 
     return epoch_data, events
 
-def run(iteration):
+def run(iteration, amplitude, mstep):
+    path_to_res = 'distribution_results/%s/%s' % (amplitude, mstep)
+    os.makedirs(path_to_res, exist_ok=True)
     outfile = path_to_res+'/results_%s_%s.nc'%(version,iteration)
     
     if os.path.exists(outfile):
@@ -100,6 +108,9 @@ def run(iteration):
                 **{score: (['all_combination', 'criterion'],
                            np.zeros((len(all_combinations), len(criteria)))*np.nan)
                    for score in scores},
+                **{name: (['all_combination', 'est_event'],
+                          np.zeros((len(all_combinations), MAX_EST_EVENTS))*np.nan)
+                   for name in event_flags},
             ),
             coords=dict(criterion = ('criterion', criteria),
                         gen_d = ('all_combination',
@@ -114,6 +125,7 @@ def run(iteration):
                             len(distributions),axis=0),(len(distributions)*len(distributions)))])),
 
             attrs = dict(amplitude=amplitude,
+                         mstep = mstep,
                          n_events=n_events,
                          sfreq=sfreq,
                          n_comp=n_comp,
@@ -145,7 +157,7 @@ def run(iteration):
         for source in range(len(name_sources)):
             sources.append([name_sources[source], frequency, amplitude, \
                       sp_dist(shape, scale=scales[source], loc=locations[source])])
-        epoch_data, events = simulate(sources, random_means_list, true_combination, iteration)
+        epoch_data, events = simulate(sources, random_means_list, true_combination, iteration, amplitude)
         if np.sum(np.isnan(epoch_data.epoch.response_time)) != 0:
             continue
 
@@ -179,8 +191,7 @@ def run(iteration):
             results.true_trial_times.loc[j] = random_source_times
             results.gen_mags.loc[j] = true_magnitudes
             # Estimating an HMP model
-            model_test = hmp.models.CumulativeMethod(distribution=test_dist) # kfold=1 is the default of fit()
-            lkh, estimates = model_test.fit_transform(pdata, verbose=True)
+            model_test = hmp.models.CumulativeMethod(distribution=test_dist, time_mstep=mstep)            lkh, estimates = model_test.fit_transform(pdata, verbose=True)
             if model_test._fitted:
                 
                 test_topos = hmp.utils.event_channels(epoch_data, estimates, mean=True)
@@ -201,6 +212,18 @@ def run(iteration):
                     for score, value in zip(scores, values):
                         results[score].loc[dict(all_combination=j, criterion=criterion)] = value
 
+                # For each estimated event: which events each criterion flags, and the metric's own values
+                _, _, classif = classification_with_null(true_t, test_t, return_classif=True)
+                metric_rows = flags.sort_values('event')
+                per_event = {'ghost_null': classif == 0,  # closest to the null event
+                             'ghost_metric': metric_ghosts,
+                             'metric_diff_median': metric_rows.diff_median.values,
+                             'metric_diff_median_ref': metric_rows.diff_median_ref.values}
+                n_saved = min(len(test_t), MAX_EST_EVENTS)
+                for name, values in per_event.items():
+                    results[name].loc[dict(all_combination=j, est_event=np.arange(n_saved))] = \
+                        np.asarray(values, dtype=float)[:n_saved]
+
                 n_events_iter = model_test.submodels[-1].n_events
                 results.test_n_events.loc[j] = n_events_iter
                 results.loglikelihood.loc[j] = lkh[0]
@@ -217,4 +240,6 @@ def run(iteration):
 
 if __name__ == "__main__":
     iteration = int(os.environ["SLURM_ARRAY_TASK_ID"])
-    run(iteration)
+    for amplitude in AMPLITUDES:
+        for mstep in MSTEPS:
+            run(iteration, amplitude, mstep)

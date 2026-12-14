@@ -11,13 +11,21 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
+import pandas as pd
 
 files = sys.argv[1:] or glob.glob("distribution_results*/**/*.nc", recursive=True)
 if not files:
     sys.exit("No .nc file found: run from experiments/ or give the path.")
-path = max(files, key=os.path.getmtime)
-r = xr.open_dataset(path)
-print(f"File: {path}\nTrials: {r.attrs.get('n_trials')} | iteration: {r.attrs.get('seed')}")
+
+frames = []
+for f in files:
+    ds = xr.open_dataset(f)
+    d = ds[["tpr", "ppv", "n_duplicates", "n_ghosts", "test_n_events"]].to_dataframe().reset_index()
+    d["mstep"] = ds.attrs.get("mstep")
+    d["amplitude"] = ds.attrs.get("amplitude")
+    d["seed"] = ds.attrs.get("seed")
+    frames.append(d)
+df = pd.concat(frames, ignore_index=True)
 
 df = r[["tpr", "ppv", "n_duplicates", "n_ghosts", "test_n_events"]].to_dataframe().reset_index()
 for kind in ("gen", "test"):
