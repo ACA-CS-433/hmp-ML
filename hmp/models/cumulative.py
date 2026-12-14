@@ -62,9 +62,14 @@ class CumulativeMethod(BaseModel):
     distribution : str
         Probability distribution for the by-trial onset of stages can be
         one of 'gamma','lognormal','wald', or 'weibull'
+    time_mstep : str, optional
+        M-step of the stage scales used by every EventModel fitted by the method, see
+        :class:`~hmp.models.event.EventModel`. One of "mean" (default), "closed_form",
+        "numerical". With ``kfold > 1`` the parameters of an accepted proposition are
+        recomputed from fold-averaged event probabilities, which always uses "mean".
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         pattern: Pattern = None,
         location: float = None,
@@ -75,7 +80,8 @@ class CumulativeMethod(BaseModel):
         tolerance: float = 1e-4,
         base_fit: EventModel | None = None,
         max_events: int | None = None,
-        distribution: Any = None
+        distribution: Any = None,
+        time_mstep: str = "mean",
     ):
         super().__init__(pattern, distribution)
         if location is None:
@@ -88,6 +94,10 @@ class CumulativeMethod(BaseModel):
         self.tolerance = tolerance
         self.base_fit = base_fit
         self.max_events = max_events
+        assert time_mstep in EventModel.TIME_MSTEPS, (
+            f"time_mstep must be one of {EventModel.TIME_MSTEPS}, got {time_mstep!r}"
+        )
+        self.time_mstep = time_mstep
         self.submodels = []
 
     def fit(# noqa: PLR0912, PLR0915
@@ -125,7 +135,7 @@ class CumulativeMethod(BaseModel):
         None
         """
         pattern_data = self._instantiate_data_pattern(data)
-    
+
         if kfold > 1:
             cv = KFoldCV(kfold)
             cv.prepare(pattern_data)
@@ -214,7 +224,8 @@ class CumulativeMethod(BaseModel):
             self._fitted = True
             event_model = EventModel(n_events=n_events, pattern=self.pattern,
                                      location=self.location, tolerance=self.tolerance,
-                                     distribution=self.distribution)
+                                     distribution=self.distribution,
+                                     time_mstep=self.time_mstep)
             event_model.fit(
                 pattern_data,
                 channel_pars=channel_pars[:n_events, :],
@@ -246,7 +257,8 @@ class CumulativeMethod(BaseModel):
                          cpus, cv):
 
         event_model = EventModel(n_events=n_events, pattern=self.pattern, location=self.location,
-                                 tolerance=self.tolerance, distribution=self.distribution)
+                                 tolerance=self.tolerance, distribution=self.distribution,
+                                 time_mstep=self.time_mstep)
         if cv is not None:
             llk, train_models = cv.fit(event_model, None, channel_pars_props, time_pars_props, cpus)
             evprobs = cv.get_eventprobs().mean('fold')
