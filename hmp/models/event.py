@@ -11,6 +11,7 @@ from warnings import warn
 
 import numpy as np
 import xarray as xr
+from scipy.optimize import minimize_scalar
 
 from hmp.basedata import BaseData
 from hmp.estimators.base import BaseEstimator
@@ -75,7 +76,25 @@ class EventModel(BaseModel):
     distribution : str
         Probability distribution for the by-trial onset of stages can be
         one of 'gamma','lognormal','wald', or 'weibull'
+    time_mstep : str, optional
+        How the scale of each stage distribution is updated in the M-step (the shape
+        stays fixed). One of:
+
+        - ``"mean"`` (default): choose the scale whose mean equals the expected stage
+          duration (Eq. 10 of the 2024 paper). This is the exact M-step only for the
+          Gamma (in the continuous approximation); for other distributions it does not
+          maximize the expected complete log-likelihood (issue #336).
+        - ``"closed_form"``: exact M-step of the continuous density, using the
+          posterior of each stage duration (:meth:`estim_duration_probs`) and the
+          ``mstep_scale`` method of the distribution (E_w[d] for Gamma, E_w[d^k] for
+          Weibull, E_w[log d] for Lognormal, E_w[d] and E_w[1/d] for Wald).
+        - ``"numerical"``: exact M-step of the discrete pmf actually used by the
+          model (normalization on the sample grid and location included), obtained
+          by 1D numerical maximization of the expected log-pmf. Reference
+          implementation, slower.
     """
+
+    TIME_MSTEPS = ("mean", "closed_form", "numerical")
 
     def __init__(  # noqa: PLR0913, PLR0917
         self,
@@ -93,6 +112,7 @@ class EventModel(BaseModel):
         starting_points: int = 1,
         max_duration: float = None,
         distribution: Any = None,
+        time_mstep: str = "mean",
     ):
         assert np.issubdtype(type(n_events), np.integer), (
             f"An integer for the number of expected transition events"
@@ -124,6 +144,10 @@ class EventModel(BaseModel):
 
         super().__init__(pattern, distribution)
         self.n_events = n_events
+        assert time_mstep in self.TIME_MSTEPS, (
+            f"time_mstep must be one of {self.TIME_MSTEPS}, got {time_mstep!r}"
+        )
+        self.time_mstep = time_mstep
         self._set_locations(location)
         self.n_dims = None
         self.fixed_time_pars = fixed_time_pars
@@ -552,8 +576,13 @@ class EventModel(BaseModel):
             },
         )
 
-    def get_channel_time_parameters_expectation(
-        self, pattern_data: PatternData, eventprobs: np.ndarray, subset_epochs: list[int] = None
+    def get_channel_time_parameters_expectation(  # noqa: PLR0913, PLR0917
+        self,
+        pattern_data: PatternData,
+        eventprobs: np.ndarray,
+        subset_epochs: list[int] = None,
+        channel_pars: np.ndarray = None,
+        time_pars: np.ndarray = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """
         Compute the channel and time parameters using the expectation step.
@@ -567,6 +596,11 @@ class EventModel(BaseModel):
             probabilities.
         subset_epochs : list[int], optional
             A list of trial indices to consider for the computation. If None, all trials are used.
+        channel_pars, time_pars : np.ndarray, optional
+            Parameters (2D, for the events and stages of this group) that produced
+            ``eventprobs``. Required when ``time_mstep`` is not ``"mean"``, because the
+            exact M-step needs the posterior of each stage duration, computed from them.
+            If omitted, the mean-based M-step is used.
 
         Returns
         -------
@@ -575,6 +609,8 @@ class EventModel(BaseModel):
         time_pars : np.ndarray
             A 2D array of shape (n_stages, 2) with the estimated time parameters (shape and scale).
         """
+        if subset_epochs is None:
+            subset_epochs = np.arange(len(pattern_data.durations))
         # Channel contribution from Expectation, Eq 11 from 2024 paper
         max_dur = int(np.max(pattern_data.durations.values[subset_epochs]))
         # padded (n_sub, max_dur, n_dims) data for this subset, sized like eventprobs
@@ -587,7 +623,18 @@ class EventModel(BaseModel):
 
         ep = eventprobs[subset_epochs]  # (n_sub, max_dur, n_events)
         # mean over trials of sum over samples: (n_events, n_dims)
-        channel_pars = np.einsum("tse,tsc->ec", ep, data).astype(np.float64) / len(subset_epochs)
+        new_channel_pars = (
+            np.einsum("tse,tsc->ec", ep, data).astype(np.float64) / len(subset_epochs)
+        )
+
+        if self.time_mstep != "mean" and channel_pars is not None and time_pars is not None:
+            dprobs = self.estim_duration_probs(
+                pattern_data, channel_pars, time_pars, subset_epochs=subset_epochs
+            )
+            new_time_pars = self.scale_parameters_from_durations(
+                dprobs.sum(axis=0), time_pars, pattern_data.sfreq
+            )
+            return new_channel_pars, new_time_pars
 
         # Time parameters from Expectation Eq 10 from 2024 paper
         # calc averagepos here as mean_d can be group dependent, whereas scale_parameters() assumes
@@ -599,8 +646,88 @@ class EventModel(BaseModel):
                 [np.mean(pattern_data.durations.values[subset_epochs]) - 1],
             ]
         )
-        time_pars = self.scale_parameters(averagepos=event_times_mean)
-        return channel_pars, time_pars
+        new_time_pars = self.scale_parameters(averagepos=event_times_mean)
+        return new_channel_pars, new_time_pars
+
+    def scale_parameters_from_durations(
+        self, duration_weights: np.ndarray, time_pars: np.ndarray, sfreq: float
+    ) -> np.ndarray:
+        """
+        Exact M-step of the stage scales from the posterior of stage durations.
+
+        For each stage ``j`` (shape fixed) maximizes
+        ``Q_j(scale) = sum_d W_j(d) log pmf_j(d; scale)``, with ``W_j(d)`` the posterior
+        probability of duration ``d`` summed over trials. With ``time_mstep="closed_form"``
+        the continuous density replaces the pmf (``distribution.mstep_scale``); with
+        ``"numerical"`` the discrete pmf of :meth:`location_pdf` is maximized numerically.
+
+        Parameters
+        ----------
+        duration_weights : np.ndarray
+            (max_duration, n_stages) array, posterior of each stage duration summed over
+            trials (e.g. ``estim_duration_probs(...).sum(axis=0)``).
+        time_pars : np.ndarray
+            (n_stages, 2) current parameters; shapes are kept.
+        sfreq : float
+            Sampling frequency, used to convert the locations to samples.
+
+        Returns
+        -------
+        np.ndarray
+            (n_stages, 2) array of shapes and updated scales.
+        """
+        max_duration, n_stages = duration_weights.shape
+        durations = np.arange(max_duration, dtype=np.float64)
+        params = np.array(time_pars, dtype=np.float64, copy=True)
+        params[:, 0] = self.distribution.shape
+        for stage in range(n_stages):
+            weights = duration_weights[:, stage]
+            closed = self.distribution.mstep_scale(durations, weights)
+            if self.time_mstep == "numerical":
+                params[stage, 1] = self.numerical_scale(
+                    weights, stage, max_duration, sfreq, closed
+                )
+            else:
+                params[stage, 1] = closed
+        return params
+
+    def expected_log_pmf(  # noqa: PLR0913, PLR0917
+        self, scale, weights, stage, max_duration, sfreq
+    ) -> float:
+        """
+        Compute ``Q_j(scale) = sum_d w(d) log pmf_j(d; scale)``, the expected log-pmf of a stage.
+
+        ``pmf_j`` is the discrete pmf used by the model (see :meth:`location_pdf`),
+        so this is the exact M-step objective of the scale of stage ``j``.
+        """
+        keep = weights > 0
+        location = self._time_to_samples(self.locations, sfreq)[stage]
+        p = self.distribution_pdf(self.distribution.shape, scale, max_duration)
+        p[:location] = 0  # same truncation as location_pdf
+        # floor: a negligible posterior weight where the pmf underflows must not give -inf
+        p = np.maximum(p[keep], np.finfo(np.float64).tiny)
+        return float(np.sum(weights[keep] * np.log(p)))
+
+    def numerical_scale(  # noqa: PLR0913, PLR0917
+        self, weights, stage, max_duration, sfreq, start, log_range=np.log(20.0)
+    ) -> float:
+        """
+        Maximize the expected log-pmf of one stage over its (log-)scale.
+
+        The search is bounded to ``start * exp(+-log_range)``; the continuous closed
+        form is a good ``start`` because it is close to the discrete optimum.
+        """
+        def neg_q(log_scale):
+            return -self.expected_log_pmf(np.exp(log_scale), weights, stage, max_duration, sfreq)
+
+        log_start = np.log(start)
+        res = minimize_scalar(
+            neg_q,
+            bounds=(log_start - log_range, log_start + log_range),
+            method="bounded",
+            options={"xatol": 1e-8},
+        )
+        return float(np.exp(res.x))
 
     def gen_random_stages(self, n_events: int, sfreq) -> np.ndarray:
         """
@@ -767,9 +894,11 @@ class EventModel(BaseModel):
         )
         n_events = channel_pars.shape[0]
         n_trials = len(durations)
-        trial_lkh = np.sum(forward[:, :, 0] * backward[:, :, 0], axis=0)
+        trial_lkh = np.sum(forward[:, :, 0] * backward[:, :, 0], axis=0)  #likelihood of each trial
+        # eventprobs normalised by trial likelihood
         eventprobs = np.clip(forward * backward, 0, None) / trial_lkh[np.newaxis, :, np.newaxis]
 
+        # (trial, max duration, n_events + 1)
         dprobs = np.zeros((n_trials, forward.shape[0], n_events + 1), dtype=forward.dtype)
         for trial in range(n_trials):
             dur = durations[trial]
