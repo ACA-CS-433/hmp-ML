@@ -28,7 +28,7 @@ path = os.path.join('simulated/')#Where simulated data will go, create that fold
 
 #Fixed simulation parameters
 frequency = 10.
-AMPLITUDES = [1e-8, 2e-8, 5e-8]  # source amplitude, values used by Adrien
+AMPLITUDES = [2e-8, 5e-8]  # source amplitude
 EPOCH_TMAX = 5.  # s, longer than the default (2 s) so long trials are not lost
 
 event_width = 50
@@ -45,7 +45,7 @@ distributions = [['gamma',2],['gamma',3],['gamma',4],
              ['wald',.25],['wald',.5],['wald',1]]
 all_combinations = list(product(distributions,distributions))
 criteria = ['null_event', 'hallucination_metric'] #Definitions of a ghost event
-MSTEPS = ['mean', 'closed_form'] 
+MSTEPS = ['mean', 'closed_form', 'numerical'] 
 scores = ['tpr', 'ppv', 'n_duplicates', 'n_ghosts'] #Same order as the output of tpr_ppv
 # Per estimated event (in time order), to compare the two ghost criteria event by event
 event_flags = ['ghost_null', 'ghost_metric', 'metric_diff_median', 'metric_diff_median_ref']
@@ -76,7 +76,8 @@ def simulate(sources, random_means_list, true_combination, iteration, amplitude)
     return epoch_data, events
 
 def run(iteration, amplitude, mstep):
-    path_to_res = 'distribution_results/%s/%s' % (amplitude, mstep)
+    assert mstep in hmp.models.EventModel.TIME_MSTEPS, (f"Unsupported M-step: {mstep}")
+    path_to_res = 'distribution_results_mstep/%s/%s' % (amplitude, mstep)
     os.makedirs(path_to_res, exist_ok=True)
     outfile = path_to_res+'/results_%s_%s.nc'%(version,iteration)
     
@@ -192,7 +193,11 @@ def run(iteration, amplitude, mstep):
             results.gen_mags.loc[j] = true_magnitudes
             # Estimating an HMP model
             model_test = hmp.models.CumulativeMethod(distribution=test_dist, time_mstep=mstep)
-            lkh, estimates = model_test.fit_transform(pdata, verbose=True)
+            try:
+                lkh, estimates = model_test.fit_transform(pdata, verbose=True)
+            except Exception as error:
+                print(f"FIT FAILED ({mstep}, {true_combination}, {test_combination}): {error!r}")
+                continue
             if model_test._fitted:
                 
                 test_topos = hmp.utils.event_channels(epoch_data, estimates, mean=True)
