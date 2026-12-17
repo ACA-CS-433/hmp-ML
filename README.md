@@ -33,10 +33,21 @@ To get started with the code you can run the different tutorials in `docs/source
 # Modifications for the CS-433 project
 
 ## Hallucination metric
-- Creation of `docs/source/notebooks/Metrics.ipynb`
+For each event we build a null model from the fitted one: same time and channel parameters, except that the channel contribution of the studied event is set to 0. At each trial's most likely onset we compare the event probability under the fitted model with one under the null model. This is the hallucination metric ([issue #183](https://github.com/GWeindel/hmp/issues/183)). A value close to 0 means that the EEG contribution adds little information and that the event position is primarily determined by the time distribution.
+
+### What to run
+- Install the package from the root of the repository: `pip install -e .` (the simulations need this version of hmp).
+- All the results are in `docs/source/notebooks/Metrics.ipynb`. This file will download the SAT data.
+- The last part of the notebook "Testing the metric on data that have hallucinated events", takes about 6 hours to run with the full settings. Set `TESTING = TRUE` if you want a short run (3 seeds, 300 trials).
+- Tests: `tests/test_hallucination_metric.py`.
+
+### Files added
+- `docs/source/notebooks/Metrics.ipynb`: the notebook with all the results.
 - Creation of a new folder `hmp/evaluation` that contains `__init__.py`, `metrics.py` that introduced the new hallucination metric and `visualisation.py`to visualize the metric.
-- Modification of `hmp/__init__.py`
-- Creation of tests of the metric in `tests/test_hallucination_metric.py`
+- Tests: `pytest tests/test_hallucination_metric.py`.
+
+### Files modified
+- `hmp/__init__.py` : exposes the new module.
 
 ## Exact M-step of the stage durations
 
