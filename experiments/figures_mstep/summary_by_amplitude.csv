@@ -1,0 +1,13 @@
+amplitude,criterion,mstep,tpr,ppv,n_ghosts,n_duplicates,test_n_events
+2e-08,hallucination_metric,closed_form,0.974,0.593,1.795,0.628,5.346
+2e-08,hallucination_metric,mean,0.972,0.596,1.752,0.658,5.326
+2e-08,hallucination_metric,numerical,0.977,0.585,1.824,0.661,5.416
+2e-08,null_event,closed_form,0.976,0.594,2.27,0.149,5.346
+2e-08,null_event,mean,0.974,0.597,2.24,0.164,5.326
+2e-08,null_event,numerical,0.977,0.585,2.322,0.164,5.416
+5e-08,hallucination_metric,closed_form,1.0,0.667,1.668,0.263,4.932
+5e-08,hallucination_metric,mean,1.0,0.672,1.642,0.266,4.908
+5e-08,hallucination_metric,numerical,1.0,0.657,1.73,0.26,4.99
+5e-08,null_event,closed_form,1.0,0.667,1.865,0.067,4.932
+5e-08,null_event,mean,1.0,0.672,1.846,0.062,4.908
+5e-08,null_event,numerical,1.0,0.657,1.911,0.08,4.99
