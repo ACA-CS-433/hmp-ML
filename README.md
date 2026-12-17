@@ -77,6 +77,24 @@ The M-step of HMP updates the scale of each stage distribution by matching the m
 - `hmp/estimators/em.py`, `EMEstimator.em`: passes the current parameters to the M-step, which needs them to compute the posterior of the stage durations.
 - `hmp/models/cumulative.py`, `CumulativeMethod`: new argument `time_mstep`, passed to every `EventModel` that the method fits.
 
+## Event recovery (TPR / PPV)
+
+The hallucination metric is compared with a null-event criterion on simulations (3 true events, 9 generating × 9 fitted laws, three M-steps).
+
+### What to run
+- The raw results are in `experiments/distribution_results_mstep/`, so the simulations do not need to be rerun.
+- Analysis: run `experiments/tpr_ppv_analysis.ipynb` from the `experiments` folder.
+- To regenerate the results (in an empty results folder): run `experiments/PS_distributions_server.py` as a SLURM array job (one seed per task).
+- Tests: `pytest experiments/test_tpr_ppv.py`.
+
+### Files added
+- `experiments/tpr_ppv.py`: TPR, PPV, ghost and duplicate counts.
+- `experiments/PS_distributions_server.py`: simulations and fits.
+- `experiments/tpr_ppv_analysis.ipynb`: analysis of the results.
+- `experiments/test_tpr_ppv.py`: tests of `tpr_ppv.py`.
+- `experiments/distribution_results_mstep/`: raw results (NetCDF).
+- `experiments/figures_mstep/`: figures and tables made by the notebook.
+
 # Citation: 
 To cite the HMP method you can use the following paper: 
 ```
