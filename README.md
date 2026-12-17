@@ -30,11 +30,42 @@ To get started with the code you can run the different tutorials in `docs/source
 - [Applying HMP to real data (tutorial 3)](docs/source/notebooks/3-Applying_HMP_to_real_data.ipynb)
 - [Load your own EEG data ](docs/source/notebooks/Data_loading.ipynb)
 
-# What was modified
+# Modifications for the CS-433 project
+
+## Hallucination metric
 - Creation of `docs/source/notebooks/Metrics.ipynb`
 - Creation of a new folder `hmp/evaluation` that contains `__init__.py`, `metrics.py` that introduced the new hallucination metric and `visualisation.py`to visualize the metric.
 - Modification of `hmp/__init__.py`
 - Creation of tests of the metric in `tests/test_hallucination_metric.py`
+
+## Exact M-step of the stage durations
+
+The M-step of HMP updates the scale of each stage distribution by matching the mean of the distribution to the expected stage duration. This is the exact M-step only for the Gamma ([issue #336](https://github.com/GWeindel/hmp/issues/336)). These changes compute the posterior of each stage duration and use it for an exact M-step of the scales, for the Gamma, Weibull, Lognormal and Wald distributions. All new behaviour is behind a new option: the default (`time_mstep="mean"`) gives the same results as before.
+
+### Files added
+- `docs/source/weights_calculs.pdf`: derivation of the posterior of the stage durations from the forward and backward variables (hidden semi-Markov models, Yu 2010).
+- `experiments/estim_d_probs/estim_d_probs_benchmark.ipynb`: benchmark of the posterior of the stage durations on realistic simulations (MNE sources, coloured noise), against the product of event marginals used in [PR #267](https://github.com/GWeindel/hmp/pull/267). Results in `experiments/estim_d_probs/benchmark_results/`.
+- `experiments/mstep/mean_mstep_cost_benchmark.ipynb`: what the current mean-based M-step costs compared with the exact M-step (log-likelihood at convergence, scales, event times, monotonicity of EM).
+- `experiments/mstep/closed_form_mstep_validation_benchmark.ipynb`: validation of the closed-form M-steps against the exact M-step of the discrete distribution.
+- `experiments/mstep/mstep_benchmark.py`: data generation, fits and measures shared by the two notebooks above. Results cached in `experiments/mstep/results/rows/`.
+- `experiments/variants/benchmark_mstep_variants.ipynb`: comparison of four M-steps (devel, the closed forms, [PR #341](https://github.com/GWeindel/hmp/pull/341), PR #341 with its searches bounded by the closed forms) on fixed-n fits and on the distribution matrix of appendix C of the 2024 paper (TPR, PPV, computation cost).
+- `experiments/variants/run_variants.py`: runs the four variants, each in processes that import its own version of `hmp` (PR #341 must be cloned in `../hmp-pr341` to recompute). Results cached in `experiments/variants/results/`.
+
+### Files modified
+- `hmp/models/event.py`, class `EventModel`:
+  - `_forward_backward` (new): the forward/backward computation, moved unchanged out of `estim_probs` so that it can be reused. It also returns the gains, the pmf and the trial durations.
+  - `estim_probs`: now calls `_forward_backward`. Its output is identical to before.
+  - `estim_duration_probs` (new): posterior probability that each stage of each trial lasts `d` samples. Internal stages use the joint posterior of the two surrounding events. PR #267 used the product of their marginals, which is wrong when the event positions are dependent.
+  - `duration_probabilities` (new): group-aware wrapper of `estim_duration_probs`, returned as an `xarray.DataArray`.
+  - Selection of trials (`subset_epochs`): `None` now selects all trials (it raised a `TypeError`), and a full-length list of trial indices is no longer mistaken for a boolean mask (trial 0 was silently dropped).
+  - `__init__`: new argument `time_mstep` (`"mean"`, the default and current behaviour; `"closed_form"`; or `"numerical"`), checked against `TIME_MSTEPS`.
+  - `get_channel_time_parameters_expectation`: takes the current `channel_pars` and `time_pars`. When `time_mstep` is not `"mean"`, it computes the posterior of the stage durations and updates the scales with `scale_parameters_from_durations`.
+  - `scale_parameters_from_durations` (new): exact M-step of the scale of each stage, with the closed forms (`"closed_form"`) or with a 1-D numerical maximization (`"numerical"`).
+  - `expected_log_pmf` and `numerical_scale` (new): the M-step objective on the discrete pmf actually used by the model (grid normalization and location included), and its 1-D maximization. This exact M-step is the reference for the benchmarks.
+- `hmp/distributions.py`: new method `mstep_scale(durations, weights)` in `Gamma`, `Weibull`, `Lognormal` and `Wald`. It returns the scale that maximizes the weighted log-density for a fixed shape, in closed form: `E_w[d]/a` (Gamma), `E_w[d^a]^(1/a)` (Weibull), `exp(E_w[log d])` (Lognormal), and the positive root of a quadratic equation (Wald). New helper `_weighted_mean`, which ignores durations of zero weight so that `log 0` or `1/0` never occurs.
+- `hmp/estimators/em.py`, `EMEstimator.em`: passes the current parameters to the M-step, which needs them to compute the posterior of the stage durations.
+- `hmp/models/cumulative.py`, `CumulativeMethod`: new argument `time_mstep`, passed to every `EventModel` that the method fits.
+
 # Citation: 
 To cite the HMP method you can use the following paper: 
 ```
